@@ -35,3 +35,36 @@ fn an_unknown_flag_is_a_usage_error() {
 
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn list_prints_the_files_that_give_challenges() {
+    let root = tempfile::TempDir::new().unwrap();
+    std::fs::write(root.path().join("b.rs"), "fn b() {}\n").unwrap();
+    std::fs::write(root.path().join("a.py"), "def a(): pass\n").unwrap();
+
+    let output = retype(&["--list", root.path().to_str().unwrap()]);
+
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a.py\nb.rs\n");
+}
+
+#[test]
+fn a_folder_with_nothing_to_type_fails_with_a_message() {
+    let root = tempfile::TempDir::new().unwrap();
+
+    let output = retype(&["--list", root.path().to_str().unwrap()]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.starts_with("retype: "), "{stderr}");
+    assert!(stderr.contains("nothing to type"), "{stderr}");
+}
+
+#[test]
+fn an_unknown_language_is_a_usage_error() {
+    let output = retype(&["--langs", "cobol", "."]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("invalid value 'cobol'"), "{stderr}");
+}
