@@ -82,3 +82,23 @@ fn a_time_of_zero_is_a_usage_error() {
 
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn export_prints_the_history_file() {
+    let data = tempfile::TempDir::new().unwrap();
+    let file = data.path().join("retype/history.jsonl");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{\"line\":1}\n{\"line\":2}\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_retype"))
+        .arg("--export")
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "{\"line\":1}\n{\"line\":2}\n"
+    );
+}

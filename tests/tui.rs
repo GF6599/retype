@@ -477,7 +477,7 @@ fn zen_takes_free_typing_and_tab_ends_it() {
 
 #[test]
 fn m_on_the_result_goes_back_to_the_menu() {
-    let mut app = started(Some(Mode::Words(1)));
+    let mut app = started(Some(Mode::Words(3)));
     let text = app.test().text();
     for (n, c) in text.chars().enumerate() {
         press_char(&mut app, c, n as f64);
@@ -541,4 +541,164 @@ fn the_result_shows_the_chart_frame_with_its_legend() {
             );
         }
     }
+}
+
+fn recorded(mode: &str, wpm: f64, at: i64) -> retype::history::Entry {
+    retype::history::Entry {
+        at,
+        mode: mode.to_string(),
+        wpm,
+        raw: wpm + 3.0,
+        accuracy: 97.0,
+        consistency: 80.0,
+        errors: 0,
+        seconds: 30.0,
+        source: None,
+        language: None,
+    }
+}
+
+#[test]
+fn a_finished_test_is_recorded_once_with_its_mode_and_source() {
+    let mut app = loaded(vec![challenge(MAIN, 10)]);
+    app.set_history(Vec::new(), 1_000_000, 0);
+
+    let end = type_text(&mut app, MAIN, 0.0);
+
+    let saved = app.take_unsaved();
+    assert_eq!(saved.len(), 1);
+    let entry = &saved[0];
+    assert_eq!(entry.mode, "code");
+    assert_eq!(entry.source.as_deref(), Some("mdlive"));
+    assert_eq!(entry.language.as_deref(), Some("rust"));
+    assert_eq!(entry.at, 1_000_000 + (end - 0.2).floor() as i64);
+    assert!(entry.wpm > 0.0);
+    assert!(app.take_unsaved().is_empty());
+    assert_eq!(app.history().len(), 1);
+}
+
+#[test]
+fn a_prose_test_is_recorded_with_its_option_and_no_source() {
+    let mut app = started(Some(Mode::Words(3)));
+    let text = app.test().text();
+    for (n, c) in text.chars().enumerate() {
+        press_char(&mut app, c, n as f64);
+    }
+
+    let saved = app.take_unsaved();
+
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].mode, "words 3");
+    assert_eq!(saved[0].source, None);
+}
+
+#[test]
+fn s_opens_the_history_and_esc_goes_back() {
+    let mut app = started(None);
+    app.set_history(
+        vec![
+            recorded("code", 74.0, 1_762_950_000),
+            recorded("time 30", 70.0, 1_762_960_000),
+        ],
+        0,
+        0,
+    );
+
+    press_char(&mut app, 's', 0.0);
+    assert_eq!(app.screen(), Screen::History);
+    for (cols, rows) in [(140, 36), (80, 24)] {
+        let buffer = render(&app, cols, rows, 0.0);
+        for needle in ["wpm by test", "personal bests", "recent", "time 30", "74"] {
+            assert!(
+                find(&buffer, needle).is_some(),
+                "{cols}: {needle}\n{}",
+                screen_text(&buffer)
+            );
+        }
+    }
+
+    key(&mut app, KeyCode::Esc, 0.0);
+    assert_eq!(app.screen(), Screen::Menu);
+}
+
+#[test]
+fn the_menu_counts_the_tests_and_names_the_best() {
+    let mut app = started(None);
+    app.set_history(
+        vec![recorded("code", 74.0, 1), recorded("zen", 58.0, 2)],
+        0,
+        0,
+    );
+
+    let buffer = render(&app, 140, 36, 0.0);
+
+    assert!(
+        find(&buffer, "2 tests · best 74 wpm").is_some(),
+        "{}",
+        screen_text(&buffer)
+    );
+}
+
+#[test]
+fn an_empty_history_says_so() {
+    let mut app = started(None);
+    press_char(&mut app, 's', 0.0);
+
+    let buffer = render(&app, 80, 24, 0.0);
+
+    assert!(
+        find(&buffer, "no tests yet").is_some(),
+        "{}",
+        screen_text(&buffer)
+    );
+}
+
+#[test]
+fn j_scrolls_the_recent_tests() {
+    let mut app = started(None);
+    let entries: Vec<_> = (0..40)
+        .map(|n| recorded(&format!("words {n}"), 50.0, i64::from(n) * 86_400))
+        .collect();
+    app.set_history(entries, 0, 0);
+    press_char(&mut app, 's', 0.0);
+    assert!(find(&render(&app, 80, 24, 0.0), "words 39").is_some());
+
+    press_char(&mut app, 'j', 0.0);
+
+    let buffer = render(&app, 80, 24, 0.0);
+    assert!(
+        find(&buffer, "words 39").is_none(),
+        "{}",
+        screen_text(&buffer)
+    );
+    assert!(find(&buffer, "words 38").is_some());
+}
+
+#[test]
+fn a_date_shows_in_the_local_offset() {
+    let mut app = started(None);
+    app.set_history(vec![recorded("zen", 50.0, 1_762_905_600)], 0, -5 * 3600);
+    press_char(&mut app, 's', 0.0);
+
+    let buffer = render(&app, 80, 24, 0.0);
+
+    assert!(
+        find(&buffer, "Nov 11").is_some(),
+        "{}",
+        screen_text(&buffer)
+    );
+}
+
+#[test]
+fn a_test_under_a_second_is_not_recorded() {
+    let mut app = started(Some(Mode::Zen));
+    for (n, c) in "hello".chars().enumerate() {
+        press_char(&mut app, c, n as f64 * 0.002);
+    }
+
+    key(&mut app, KeyCode::Tab, 0.02);
+
+    assert_eq!(app.screen(), Screen::Result);
+    assert!(app.take_unsaved().is_empty());
+    assert!(app.history().is_empty());
 }

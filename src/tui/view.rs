@@ -12,8 +12,11 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use super::app::{App, Mode, Screen};
 use super::chart::{self, BLOCKS};
 use super::{mark, theme};
+use time::{OffsetDateTime, UtcOffset};
+
 use crate::engine::{Mark, Score, Second};
 use crate::highlight::Class;
+use crate::history::Entry;
 
 /// From this width the live panel and the score frame sit beside the code and the chart.
 const WIDE: u16 = 110;
@@ -55,6 +58,7 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
                     ("j/k", "move"),
                     ("h/l", "change"),
                     ("enter", "start"),
+                    ("s", "history"),
                     ("q", "quit"),
                 ],
             );
@@ -97,6 +101,16 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
                     ],
                 );
             }
+        }
+        Screen::History => {
+            let count = format!("{} tests", app.history().len());
+            prompt(frame, prompt_area, "history", &count);
+            history(frame, app, body);
+            hints(
+                frame,
+                hints_area,
+                &[("j/k", "scroll"), ("esc", "menu"), ("q", "quit")],
+            );
         }
         Screen::Result => {
             prompt(frame, prompt_area, "result", app.title());
@@ -249,6 +263,7 @@ fn source_lines(app: &App) -> Vec<Line<'static>> {
         Line::raw(""),
         row("folder", app.folder_name().to_string(), theme::TEXT),
         row("challenges", challenges.0, challenges.1),
+        row("history", history_summary(app.history()), theme::TEXT),
     ]
 }
 
@@ -658,4 +673,243 @@ fn speed_chart(frame: &mut Frame, area: Rect, seconds: &[Second]) {
 fn clock(duration: Duration) -> String {
     let seconds = duration.as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The right column of the wide history screen.
+const HISTORY_SIDE: u16 = 34;
+const HISTORY_CHART_ROWS: (u16, u16) = (9, 14);
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn history_summary(entries: &[Entry]) -> String {
+    let best = entries.iter().map(|entry| entry.wpm).fold(0.0, f64::max);
+    match entries.len() {
+        0 => "no tests yet".to_string(),
+        1 => format!("1 test · best {best:.0} wpm"),
+        count => format!("{count} tests · best {best:.0} wpm"),
+    }
+}
+
+/// The month and day of `at` in the local offset, as `Nov 11`.
+fn date(at: i64, utc_offset: i32) -> String {
+    let offset = UtcOffset::from_whole_seconds(utc_offset).unwrap_or(UtcOffset::UTC);
+    OffsetDateTime::from_unix_timestamp(at).map_or_else(
+        |_| "-".to_string(),
+        |moment| {
+            let local = moment.to_offset(offset);
+            format!(
+                "{} {:>2}",
+                MONTHS[usize::from(u8::from(local.month())) - 1],
+                local.day()
+            )
+        },
+    )
+}
+
+fn history(frame: &mut Frame, app: &App, body: Rect) {
+    let entries = app.history();
+    let wide = body.width >= WIDE;
+    let side = if wide { HISTORY_SIDE } else { 0 };
+    let main = Rect {
+        width: body.width.saturating_sub(side + u16::from(wide)),
+        ..body
+    };
+    let chart_rows = if wide {
+        HISTORY_CHART_ROWS.1
+    } else {
+        HISTORY_CHART_ROWS.0
+    };
+    let [chart_area, rest] = Layout::vertical([
+        Constraint::Length(chart_rows.min(main.height)),
+        Constraint::Fill(1),
+    ])
+    .areas(main);
+    trend(frame, entries, chart_area);
+    let bests = crate::history::bests(entries);
+    let recent_area = if wide {
+        let column = Rect {
+            x: body.x + main.width + 1,
+            width: side.min(body.width),
+            ..body
+        };
+        let [bests_area, languages_area] = Layout::vertical([
+            Constraint::Length(chart_rows.min(column.height)),
+            Constraint::Fill(1),
+        ])
+        .areas(column);
+        let block = framed("personal bests");
+        let inner = block.inner(bests_area);
+        frame.render_widget(block, bests_area);
+        let width = inner.width.saturating_sub(2) as usize;
+        let mut lines = vec![Line::raw("")];
+        for best in &bests {
+            lines.push(label_value(
+                &best.mode,
+                &format!("{:.0}", best.wpm),
+                theme::GOLD,
+                width,
+            ));
+        }
+        frame.render_widget(Paragraph::new(lines), inner);
+        by_language(frame, entries, languages_area);
+        rest
+    } else {
+        let [bests_area, recent] =
+            Layout::vertical([Constraint::Length(3.min(rest.height)), Constraint::Fill(1)])
+                .areas(rest);
+        let block = framed("personal bests");
+        let inner = block.inner(bests_area);
+        frame.render_widget(block, bests_area);
+        let line: Vec<String> = bests
+            .iter()
+            .map(|best| format!("{} {:.0}", best.mode, best.wpm))
+            .collect();
+        let text = Line::styled(
+            format!(" {}", line.join("   ")),
+            Style::new().fg(theme::GOLD),
+        );
+        frame.render_widget(Paragraph::new(text), inner);
+        recent
+    };
+    recent_tests(frame, app, recent_area, wide);
+}
+
+/// One bar for each test, the latest at the right, drawn by the same chart as the result screen.
+fn trend(frame: &mut Frame, entries: &[Entry], area: Rect) {
+    let border = Style::new().fg(theme::BORDER);
+    let block = framed("wpm by test");
+    let inner = block.inner(area);
+    let plot = Rect {
+        x: inner.x + 1,
+        y: inner.y + 1,
+        width: inner.width.saturating_sub(2),
+        height: inner.height.saturating_sub(1),
+    };
+    let room = (plot.width as usize).saturating_sub(5).max(1);
+    let shown: Vec<Second> = entries[entries.len().saturating_sub(room)..]
+        .iter()
+        .map(|entry| Second {
+            raw_wpm: entry.raw,
+            net_wpm: entry.wpm,
+            average_wpm: entry.wpm,
+            errors: 0,
+        })
+        .collect();
+    let footer = Line::from(vec![
+        Span::styled("─ ", border),
+        Span::styled(
+            format!("last {}", shown.len()),
+            Style::new().fg(theme::LABEL),
+        ),
+        Span::styled(" ", border),
+    ]);
+    frame.render_widget(block.title_bottom(footer), area);
+    if shown.is_empty() {
+        let note = Line::styled("no tests yet", Style::new().fg(theme::LABEL));
+        frame.render_widget(Paragraph::new(note), plot);
+        return;
+    }
+    let lines = chart::lines(&shown, plot.width as usize, plot.height as usize);
+    frame.render_widget(Paragraph::new(lines), plot);
+}
+
+fn by_language(frame: &mut Frame, entries: &[Entry], area: Rect) {
+    let block = framed("by language");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let languages = crate::history::languages(entries);
+    let fastest = languages.iter().map(|(_, wpm, _)| *wpm).fold(0.0, f64::max);
+    let bar_room = inner.width.saturating_sub(18) as f64;
+    let mut lines = vec![Line::raw("")];
+    for (language, wpm, _) in languages {
+        let bar = if fastest > 0.0 {
+            (wpm / fastest * bar_room).round() as usize
+        } else {
+            0
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!(" {language:<12}"), Style::new().fg(theme::LABEL)),
+            Span::styled("█".repeat(bar), Style::new().fg(theme::NET)),
+            Span::styled(format!(" {wpm:.0}"), Style::new().fg(theme::TEXT)),
+        ]));
+        lines.push(Line::raw(""));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The tests, newest first, from the scroll position down.
+fn recent_tests(frame: &mut Frame, app: &App, area: Rect, wide: bool) {
+    let block = framed("recent");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let columns: &[(&str, usize)] = if wide {
+        &[
+            ("date", 8),
+            ("mode", 12),
+            ("wpm", 6),
+            ("acc", 8),
+            ("time", 6),
+            ("source", 12),
+            ("language", 12),
+        ]
+    } else {
+        &[
+            ("date", 8),
+            ("mode", 12),
+            ("wpm", 6),
+            ("acc", 8),
+            ("source", 12),
+        ]
+    };
+    let cell = |text: String, width: usize, colour: Color| {
+        let text: String = text.chars().take(width.saturating_sub(1)).collect();
+        Span::styled(format!("{text:<width$}"), Style::new().fg(colour))
+    };
+    let mut header = vec![Span::raw(" ")];
+    header.extend(
+        columns
+            .iter()
+            .map(|(name, width)| cell(name.to_string(), *width, theme::LABEL)),
+    );
+    let mut lines = vec![Line::from(header)];
+    let visible = (inner.height as usize).saturating_sub(1);
+    for entry in app
+        .history()
+        .iter()
+        .rev()
+        .skip(app.history_scroll())
+        .take(visible)
+    {
+        let values = [
+            (date(entry.at, app.utc_offset()), theme::SUBTLE),
+            (entry.mode.clone(), theme::TEXT),
+            (format!("{:.0}", entry.wpm), theme::GOLD),
+            (format!("{:.1}", entry.accuracy), theme::TEXT),
+            (
+                clock(Duration::from_secs_f64(entry.seconds.max(0.0))),
+                theme::SUBTLE,
+            ),
+            (
+                entry.source.clone().unwrap_or_else(|| "-".to_string()),
+                theme::TEXT,
+            ),
+            (
+                entry.language.clone().unwrap_or_else(|| "-".to_string()),
+                theme::SUBTLE,
+            ),
+        ];
+        let mut spans = vec![Span::raw(" ")];
+        let picked: Vec<usize> = if wide {
+            vec![0, 1, 2, 3, 4, 5, 6]
+        } else {
+            vec![0, 1, 2, 3, 5]
+        };
+        for (column, index) in picked.into_iter().enumerate() {
+            let (text, colour) = values[index].clone();
+            spans.push(cell(text, columns[column].1, colour));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }

@@ -9,12 +9,16 @@ use crate::challenge::Challenge;
 use crate::content::{self, QuoteLength};
 use crate::engine::{Key, Limit, Score, Test};
 use crate::highlight::{self, Class};
+use crate::history::Entry;
 
 /// The test lengths the menu offers.
 pub const TIMES: [u64; 4] = [15, 30, 60, 120];
 pub const WORD_COUNTS: [usize; 4] = [10, 25, 50, 100];
 /// Enough words for the longest timed test at a fast pace.
 const TIME_WORDS: usize = 400;
+/// A shorter test is not recorded: a burst such as a paste lasts a few milliseconds and would
+/// stand as a personal best of thousands of words per minute.
+const MIN_RECORDED: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -55,6 +59,7 @@ pub enum Screen {
     Typing,
     Paused,
     Result,
+    History,
 }
 
 /// What the background walk of the folder has given so far.
@@ -74,6 +79,8 @@ struct Round {
     /// The line number of the first line of code, or none for prose.
     first_line: Option<usize>,
     classes: Vec<Class>,
+    /// The language of a code challenge, for the history.
+    language: Option<String>,
 }
 
 #[derive(Debug)]
@@ -92,6 +99,13 @@ pub struct App {
     paused_total: Duration,
     quit: bool,
     error: Option<String>,
+    history: Vec<Entry>,
+    /// Entries recorded since the run loop last wrote them to the file.
+    unsaved: Vec<Entry>,
+    /// The wall clock at the start, in seconds since the Unix epoch, which dates each entry.
+    started_unix: i64,
+    utc_offset: i32,
+    history_scroll: usize,
 }
 
 impl App {
@@ -117,6 +131,7 @@ impl App {
                 limit: Limit::Text,
                 first_line: None,
                 classes: Vec::new(),
+                language: None,
             },
             test: Test::new("", Limit::Text),
             screen: Screen::Menu,
@@ -124,6 +139,11 @@ impl App {
             paused_total: Duration::ZERO,
             quit: false,
             error: None,
+            history: Vec::new(),
+            unsaved: Vec::new(),
+            started_unix: 0,
+            utc_offset: 0,
+            history_scroll: 0,
         };
         if let Some(mode) = mode {
             app.begin(mode);
@@ -166,10 +186,23 @@ impl App {
             (Screen::Menu, KeyCode::Char('l') | KeyCode::Right) => self.change_option(true),
             (Screen::Menu, KeyCode::Char('h') | KeyCode::Left) => self.change_option(false),
             (Screen::Menu, KeyCode::Enter) => self.begin(self.menu_modes[self.menu_row]),
+            (Screen::Menu, KeyCode::Char('s')) => {
+                self.screen = Screen::History;
+                self.history_scroll = 0;
+            }
+            (Screen::History, KeyCode::Char('j') | KeyCode::Down) => {
+                self.history_scroll =
+                    (self.history_scroll + 1).min(self.history.len().saturating_sub(1));
+            }
+            (Screen::History, KeyCode::Char('k') | KeyCode::Up) => {
+                self.history_scroll = self.history_scroll.saturating_sub(1);
+            }
+            (Screen::History, KeyCode::Esc) => self.screen = Screen::Menu,
+            (Screen::History, KeyCode::Char('q')) => self.quit = true,
             (Screen::Menu | Screen::Loading, KeyCode::Char('q') | KeyCode::Esc) => self.quit = true,
             (Screen::Typing, KeyCode::Tab) if self.mode == Mode::Zen => {
                 self.test.finish(self.clock(now));
-                self.screen = Screen::Result;
+                self.finish_round(now);
             }
             (Screen::Typing, KeyCode::Tab) => self.next(),
             (Screen::Typing, KeyCode::Esc) => {
@@ -200,8 +233,33 @@ impl App {
         }
         self.test.tick(self.clock(now));
         if self.test.is_over() {
-            self.screen = Screen::Result;
+            self.finish_round(now);
         }
+    }
+
+    /// The tests recorded before this run, the wall clock at its start, and the local offset from
+    /// UTC in seconds, which dates the entries.
+    pub fn set_history(&mut self, entries: Vec<Entry>, started_unix: i64, utc_offset: i32) {
+        self.history = entries;
+        self.started_unix = started_unix;
+        self.utc_offset = utc_offset;
+    }
+
+    /// The entries recorded since the last call, for the run loop to write to the file.
+    pub fn take_unsaved(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.unsaved)
+    }
+
+    pub fn history(&self) -> &[Entry] {
+        &self.history
+    }
+
+    pub fn history_scroll(&self) -> usize {
+        self.history_scroll
+    }
+
+    pub fn utc_offset(&self) -> i32 {
+        self.utc_offset
     }
 
     pub fn screen(&self) -> Screen {
@@ -327,6 +385,7 @@ impl App {
             limit,
             first_line: None,
             classes: Vec::new(),
+            language: None,
         };
         match self.mode {
             Mode::Code => {
@@ -348,6 +407,9 @@ impl App {
                     text: challenge.text.clone(),
                     limit: Limit::Text,
                     first_line: Some(challenge.first_line),
+                    language: challenge
+                        .language
+                        .map(|language| language.name().to_string()),
                 }
             }
             Mode::Time(seconds) => prose(
@@ -391,6 +453,32 @@ impl App {
         self.restart();
     }
 
+    /// Shows the score and records the test for the history.
+    fn finish_round(&mut self, now: Duration) {
+        self.screen = Screen::Result;
+        let Some(score) = self
+            .test
+            .score()
+            .filter(|score| score.duration >= MIN_RECORDED)
+        else {
+            return;
+        };
+        let entry = Entry {
+            at: self.started_unix + now.as_secs() as i64,
+            mode: self.mode.label(),
+            wpm: score.net_wpm,
+            raw: score.raw_wpm,
+            accuracy: score.accuracy,
+            consistency: score.consistency,
+            errors: score.errors,
+            seconds: score.duration.as_secs_f64(),
+            source: (self.mode == Mode::Code).then(|| self.folder_name.clone()),
+            language: self.round.language.clone(),
+        };
+        self.history.push(entry.clone());
+        self.unsaved.push(entry);
+    }
+
     fn clock(&self, now: Duration) -> Duration {
         now.saturating_sub(self.paused_total)
     }
@@ -398,7 +486,7 @@ impl App {
     fn press(&mut self, key: Key, now: Duration) {
         self.test.press(key, self.clock(now));
         if self.test.is_over() {
-            self.screen = Screen::Result;
+            self.finish_round(now);
         }
     }
 }

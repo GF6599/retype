@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use retype::content::QuoteLength;
+use retype::history;
 use retype::language::Language;
 use retype::source::{self, Filter};
 use retype::tui;
@@ -43,6 +44,27 @@ struct Args {
     /// Start typing code from the folder.
     #[arg(long, group = "mode")]
     code: bool,
+
+    /// Print the history of finished tests, one JSON line each, then stop.
+    #[arg(long)]
+    export: bool,
+}
+
+fn export(file: Option<&Path>) -> ExitCode {
+    let Some(file) = file else {
+        return ExitCode::SUCCESS;
+    };
+    match std::fs::read_to_string(file) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("retype: {}: {error}", file.display());
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn list(path: &Path, filter: &Filter) -> ExitCode {
@@ -68,6 +90,14 @@ fn main() -> ExitCode {
     if args.list {
         return list(&args.path, &filter);
     }
+    let history_file = history::path(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"));
+    if args.export {
+        return export(history_file.as_deref());
+    }
+    // Read before the interface starts its loader thread: the local offset is unsound to read
+    // once a second thread runs, and the time crate refuses it then.
+    let utc_offset =
+        time::UtcOffset::current_local_offset().map_or(0, |offset| offset.whole_seconds());
     let mode = if let Some(seconds) = args.time {
         Some(Mode::Time(seconds))
     } else if let Some(count) = args.words {
@@ -79,7 +109,7 @@ fn main() -> ExitCode {
     } else {
         args.code.then_some(Mode::Code)
     };
-    match tui::run(args.path, filter, mode) {
+    match tui::run(args.path, filter, mode, history_file, utc_offset) {
         Ok(None) => ExitCode::SUCCESS,
         Ok(Some(message)) => {
             eprintln!("retype: {message}");
