@@ -525,3 +525,20 @@ fn the_next_words_test_has_new_words() {
     assert_eq!(app.screen(), Screen::Typing);
     assert_ne!(app.test().text(), first);
 }
+
+#[test]
+fn the_result_shows_the_chart_frame_with_its_legend() {
+    let mut app = loaded(vec![challenge(MAIN, 10)]);
+    type_text(&mut app, MAIN, 0.0);
+
+    for (cols, rows) in [(140, 36), (80, 24)] {
+        let buffer = render(&app, cols, rows, 9.0);
+        for needle in ["wpm per second", "net", "█"] {
+            assert!(
+                find(&buffer, needle).is_some(),
+                "{cols}: {needle}\n{}",
+                screen_text(&buffer)
+            );
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! The terminal interface, the only module that uses ratatui and crossterm.
 
 pub mod app;
+pub mod chart;
 pub mod mark;
 pub mod theme;
 pub mod view;

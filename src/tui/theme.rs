@@ -16,6 +16,7 @@ pub const ROSE: Color = Color::Rgb(0xeb, 0xbc, 0xba);
 pub const PINE: Color = Color::Rgb(0x31, 0x74, 0x8f);
 pub const FOAM: Color = Color::Rgb(0x9c, 0xcf, 0xd8);
 pub const IRIS: Color = Color::Rgb(0xc4, 0xa7, 0xe7);
+pub const HL_MED: Color = Color::Rgb(0x40, 0x3d, 0x52);
 pub const HL_HIGH: Color = Color::Rgb(0x52, 0x4f, 0x67);
 
 pub const KEYWORD: Color = PINE;
@@ -28,6 +29,8 @@ pub const BORDER: Color = HL_HIGH;
 pub const TITLE: Color = SUBTLE;
 pub const KEY: Color = FOAM;
 pub const LABEL: Color = MUTED;
+pub const NET: Color = FOAM;
+pub const RAW: Color = HL_HIGH;
 
 pub fn class_colour(class: Class) -> Color {
     match class {

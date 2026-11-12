@@ -10,21 +10,23 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Mode, Screen};
+use super::chart::{self, BLOCKS};
 use super::{mark, theme};
-use crate::engine::{Mark, Score};
+use crate::engine::{Mark, Score, Second};
 use crate::highlight::Class;
 
 /// From this width the live panel and the score frame sit beside the code and the chart.
 const WIDE: u16 = 110;
 const PANEL_WIDTH: u16 = 26;
 const SCORE_WIDTH: u16 = 30;
+/// The height of the score grid on a narrow screen.
+const SCORE_ROWS: u16 = 9;
 const MODE_WIDTH: u16 = 40;
 /// A half block, because a powerline chevron is private use and shows as a box without a
 /// Nerd Font.
 const SEPARATOR: &str = "▐";
 /// Rows kept below the cursor line, so the next lines stay in view.
 const LOOKAHEAD: usize = 3;
-const SPARK: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const SPARK_SECONDS: usize = 10;
 const SPARK_MIDDLE: usize = 4;
 
@@ -523,12 +525,12 @@ fn sparkline(live: &Score) -> String {
         .iter()
         .map(|sample| {
             if top <= 0.0 {
-                SPARK[0]
+                BLOCKS[0]
             } else if top - bottom <= top * 1e-9 {
-                SPARK[SPARK_MIDDLE]
+                BLOCKS[SPARK_MIDDLE]
             } else {
                 let share = (sample - bottom) / (top - bottom);
-                SPARK[1 + (share * 7.0).round().clamp(0.0, 7.0) as usize]
+                BLOCKS[1 + (share * 7.0).round().clamp(0.0, 7.0) as usize]
             }
         })
         .collect()
@@ -592,7 +594,7 @@ fn result(frame: &mut Frame, app: &App, body: Rect) {
         frame.render_widget(Paragraph::new(lines), inner);
     } else {
         let area = Rect {
-            height: 9.min(body.height),
+            height: SCORE_ROWS.min(body.height),
             ..body
         };
         let inner = block.inner(area);
@@ -612,6 +614,45 @@ fn result(frame: &mut Frame, app: &App, body: Rect) {
             frame.render_widget(Paragraph::new(lines), cell);
         }
     }
+    let wide = body.width >= WIDE;
+    let chart_area = if wide {
+        Rect {
+            x: body.x + SCORE_WIDTH + 1,
+            width: body.width.saturating_sub(SCORE_WIDTH + 1),
+            ..body
+        }
+    } else {
+        Rect {
+            y: body.y + SCORE_ROWS.min(body.height),
+            height: body.height.saturating_sub(SCORE_ROWS),
+            ..body
+        }
+    };
+    speed_chart(frame, chart_area, &score.seconds);
+}
+
+fn speed_chart(frame: &mut Frame, area: Rect, seconds: &[Second]) {
+    let border = Style::new().fg(theme::BORDER);
+    let legend = vec![
+        Span::styled("─ ", border),
+        Span::styled("net", Style::new().fg(theme::NET)),
+        Span::styled(" ─ ", border),
+        Span::styled("raw", Style::new().fg(theme::RAW)),
+        Span::styled(" ─ ", border),
+        Span::styled("x error", Style::new().fg(theme::LOVE)),
+        Span::styled(" ", border),
+    ];
+    let block = framed("wpm per second").title_bottom(Line::from(legend));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let plot = Rect {
+        x: inner.x + 1,
+        y: inner.y + 1,
+        width: inner.width.saturating_sub(2),
+        height: inner.height.saturating_sub(1),
+    };
+    let lines = chart::lines(seconds, plot.width as usize, plot.height as usize);
+    frame.render_widget(Paragraph::new(lines), plot);
 }
 
 fn clock(duration: Duration) -> String {
