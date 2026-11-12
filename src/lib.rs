@@ -2,5 +2,6 @@
 //! interface is the only part that depends on ratatui.
 
 pub mod challenge;
+pub mod engine;
 pub mod language;
 pub mod source;
