@@ -76,6 +76,8 @@ pub struct Test {
     started: Option<Duration>,
     events: Vec<Event>,
     score: Option<Score>,
+    /// A free test has no target: each key adds to the text, and only [`Test::finish`] ends it.
+    free: bool,
 }
 
 impl Test {
@@ -90,9 +92,22 @@ impl Test {
             started: None,
             events: Vec::new(),
             score: None,
+            free: false,
         };
         test.skip_indentation();
         test
+    }
+
+    pub fn free() -> Self {
+        Self {
+            free: true,
+            ..Self::new("", Limit::None)
+        }
+    }
+
+    /// The target text, which in a free test is the text typed so far.
+    pub fn text(&self) -> String {
+        self.target.iter().collect()
     }
 
     /// `at` is the time on any clock the caller keeps, as long as it keeps the same one.
@@ -106,6 +121,10 @@ impl Test {
             && elapsed > limit
         {
             self.end(limit);
+            return;
+        }
+        if self.free {
+            self.press_free(key, elapsed);
             return;
         }
         if self.cursor == self.target.len() {
@@ -167,6 +186,38 @@ impl Test {
 
     pub fn score(&self) -> Option<&Score> {
         self.score.as_ref()
+    }
+
+    fn press_free(&mut self, key: Key, elapsed: Duration) {
+        match key {
+            Key::Backspace => {
+                if self.target.pop().is_none() {
+                    return;
+                }
+                self.marks.pop();
+                self.cursor -= 1;
+                self.correct -= 1;
+            }
+            Key::Enter => self.push_free('\n'),
+            Key::Char(typed) => self.push_free(typed),
+        }
+        let stroke = if key == Key::Backspace {
+            Stroke::Backspace
+        } else {
+            Stroke::Correct
+        };
+        self.events.push(Event {
+            at: elapsed,
+            stroke,
+            correct_after: self.correct,
+        });
+    }
+
+    fn push_free(&mut self, typed: char) {
+        self.target.push(typed);
+        self.marks.push(Mark::Correct);
+        self.cursor += 1;
+        self.correct += 1;
     }
 
     fn set_mark(&mut self, index: usize, mark: Mark) {

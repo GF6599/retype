@@ -309,3 +309,27 @@ fn a_snapshot_before_the_first_key_is_empty() {
     assert_eq!(live.duration, Duration::ZERO);
     close(live.net_wpm, 0.0);
 }
+
+#[test]
+fn a_free_test_takes_every_key_as_typed_text() {
+    let mut test = Test::free();
+    for (key, seconds) in [
+        (Key::Char('h'), 0.0),
+        (Key::Char('x'), 1.0),
+        (Key::Backspace, 2.0),
+        (Key::Char('i'), 3.0),
+        (Key::Enter, 4.0),
+    ] {
+        test.press(key, at(seconds));
+    }
+    assert!(!test.is_over());
+    assert_eq!(test.text(), "hi\n");
+    assert!(test.marks().iter().all(|mark| *mark == Mark::Correct));
+
+    test.finish(at(5.0));
+
+    let score = score(&test);
+    close(score.net_wpm, 3.0 / 5.0 / (5.0 / 60.0));
+    close(score.accuracy, 100.0);
+    assert_eq!(score.errors, 0);
+}
