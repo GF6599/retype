@@ -68,3 +68,17 @@ fn an_unknown_language_is_a_usage_error() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("invalid value 'cobol'"), "{stderr}");
 }
+
+#[test]
+fn two_mode_flags_are_a_usage_error() {
+    let output = retype(&["--time", "30", "--zen"]);
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn a_time_of_zero_is_a_usage_error() {
+    let output = retype(&["--time", "0"]);
+
+    assert_eq!(output.status.code(), Some(2));
+}

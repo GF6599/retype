@@ -1,6 +1,7 @@
 //! The terminal interface, the only module that uses ratatui and crossterm.
 
 pub mod app;
+pub mod mark;
 pub mod theme;
 pub mod view;
 
@@ -14,14 +15,14 @@ use crossterm::event::{self, Event};
 
 use crate::challenge::{Challenge, cut};
 use crate::source::{Filter, collect};
-use app::App;
+use app::{App, Mode};
 
 /// How long a wait for a key lasts before the loop draws again, so the clock moves.
 const POLL: Duration = Duration::from_millis(50);
 
 /// Runs the interface until the user quits. Gives the message of an error that ended it, such as
 /// a folder with nothing to type.
-pub fn run(root: PathBuf, filter: Filter) -> io::Result<Option<String>> {
+pub fn run(root: PathBuf, filter: Filter, mode: Option<Mode>) -> io::Result<Option<String>> {
     let (sender, receiver) = mpsc::channel();
     let folder = folder_name(&root);
     // The walk of a large folder takes a while, so it runs beside the first screen.
@@ -29,12 +30,13 @@ pub fn run(root: PathBuf, filter: Filter) -> io::Result<Option<String>> {
 
     let mut terminal = ratatui::try_init()?;
     let started = Instant::now();
-    let mut app = App::new(folder);
+    let mut app = App::new(folder, mode, fastrand::u64(..));
     let outcome = (|| -> io::Result<()> {
         while !app.should_quit() {
             if let Ok(result) = receiver.try_recv() {
                 app.loaded(result);
             }
+            app.tick(started.elapsed());
             terminal.draw(|frame| view::draw(frame, &app, started.elapsed()))?;
             if event::poll(POLL)?
                 && let Event::Key(key) = event::read()?

@@ -8,8 +8,9 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use retype::challenge::Challenge;
+use retype::content::QuoteLength;
 use retype::language::Language;
-use retype::tui::app::{App, Screen};
+use retype::tui::app::{App, Mode, Screen};
 use retype::tui::{theme, view};
 
 const MAIN: &str = "fn main_function() {\n    run();\n}";
@@ -29,7 +30,7 @@ fn challenge(text: &str, first_line: usize) -> Challenge {
 }
 
 fn loaded(challenges: Vec<Challenge>) -> App {
-    let mut app = App::new("mdlive".to_string());
+    let mut app = App::new("mdlive".to_string(), Some(Mode::Code), 1);
     app.loaded(Ok(challenges));
     app
 }
@@ -87,6 +88,15 @@ fn find(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
     })
 }
 
+/// Like `find`, but only in the rows under `above`, so a title cannot match first.
+fn find_below(buffer: &Buffer, needle: &str, above: u16) -> Option<(u16, u16)> {
+    (above + 1..buffer.area.height).find_map(|y| {
+        let line = row(buffer, y);
+        line.find(needle)
+            .map(|byte| (line[..byte].chars().count() as u16, y))
+    })
+}
+
 fn screen_text(buffer: &Buffer) -> String {
     (0..buffer.area.height)
         .map(|y| row(buffer, y))
@@ -96,7 +106,7 @@ fn screen_text(buffer: &Buffer) -> String {
 
 #[test]
 fn the_loading_screen_names_the_folder_until_the_challenges_arrive() {
-    let app = App::new("mdlive".to_string());
+    let app = App::new("mdlive".to_string(), Some(Mode::Code), 1);
 
     let buffer = render(&app, 80, 24, 2.0);
 
@@ -110,7 +120,7 @@ fn the_loading_screen_names_the_folder_until_the_challenges_arrive() {
 
 #[test]
 fn a_load_error_quits_with_its_message() {
-    let mut app = App::new("mdlive".to_string());
+    let mut app = App::new("mdlive".to_string(), Some(Mode::Code), 1);
 
     app.loaded(Err("nothing to type in mdlive".to_string()));
 
@@ -336,11 +346,182 @@ fn every_screen_draws_in_a_tiny_terminal() {
     key(&mut paused, KeyCode::Esc, 0.0);
     let mut result = loaded(vec![challenge(MAIN, 10)]);
     type_text(&mut result, MAIN, 0.0);
-    let loading = App::new("mdlive".to_string());
+    let loading = App::new("mdlive".to_string(), Some(Mode::Code), 1);
+    let menu = App::new("mdlive".to_string(), None, 1);
+    let prose = App::new("mdlive".to_string(), Some(Mode::Words(50)), 1);
 
-    for (cols, rows) in [(1, 1), (10, 3), (20, 5), (30, 4)] {
-        for app in [&loading, &typing, &paused, &result] {
+    for (cols, rows) in [(1, 1), (10, 3), (20, 5), (30, 4), (60, 8)] {
+        for app in [&loading, &typing, &paused, &result, &menu, &prose] {
             render(app, cols, rows, 9.0);
         }
     }
+}
+
+fn started(mode: Option<Mode>) -> App {
+    App::new("mdlive".to_string(), mode, 3)
+}
+
+fn press_char(app: &mut App, c: char, seconds: f64) {
+    key(app, KeyCode::Char(c), seconds);
+}
+
+/// The rows of text inside the typing frame, without the frame.
+fn frame_rows(buffer: &Buffer) -> Vec<String> {
+    (2..buffer.area.height.saturating_sub(2))
+        .map(|y| row(buffer, y))
+        .filter(|line| line.starts_with('│'))
+        .map(|line| line.trim_matches(|c| c == '│' || c == ' ').to_string())
+        .collect()
+}
+
+#[test]
+fn with_no_mode_the_menu_opens_with_the_marker_on_code() {
+    let app = started(None);
+
+    let buffer = render(&app, 80, 24, 0.0);
+
+    assert_eq!(app.screen(), Screen::Menu);
+    for needle in [
+        "[code]",
+        "time 30",
+        "words 50",
+        "quote any",
+        "zen",
+        "██████╗",
+    ] {
+        assert!(
+            find(&buffer, needle).is_some(),
+            "{needle}\n{}",
+            screen_text(&buffer)
+        );
+    }
+}
+
+#[test]
+fn the_menu_moves_the_marker_and_changes_the_option() {
+    let mut app = started(None);
+
+    press_char(&mut app, 'j', 0.0);
+    press_char(&mut app, 'l', 0.0);
+    assert!(find(&render(&app, 80, 24, 0.0), "[time 60]").is_some());
+    press_char(&mut app, 'h', 0.0);
+    assert!(find(&render(&app, 80, 24, 0.0), "[time 30]").is_some());
+    press_char(&mut app, 'h', 0.0);
+    assert!(find(&render(&app, 80, 24, 0.0), "[time 15]").is_some());
+
+    key(&mut app, KeyCode::Enter, 0.0);
+    assert_eq!(app.screen(), Screen::Typing);
+    assert!(find(&render(&app, 80, 24, 0.0), "time · 15 s").is_some());
+}
+
+#[test]
+fn a_time_test_ends_on_the_clock() {
+    let mut app = started(Some(Mode::Time(30)));
+    let first = app.test().text().chars().next().unwrap();
+    press_char(&mut app, first, 0.0);
+
+    app.tick(at(29.0));
+    assert_eq!(app.screen(), Screen::Typing);
+    app.tick(at(30.5));
+
+    assert_eq!(app.screen(), Screen::Result);
+    assert_eq!(app.test().score().unwrap().duration, at(30.0));
+}
+
+#[test]
+fn a_words_test_has_that_many_words() {
+    let app = started(Some(Mode::Words(10)));
+
+    assert_eq!(app.test().text().split(' ').count(), 10);
+}
+
+#[test]
+fn a_quote_names_its_book_and_has_no_line_numbers() {
+    let app = started(Some(Mode::Quote(QuoteLength::Short)));
+    let text = app.test().text();
+    let first_word = text.split(' ').next().unwrap().to_string();
+
+    let buffer = render(&app, 140, 36, 0.0);
+
+    let (_, title_row) = find(&buffer, " · ").unwrap();
+    assert_eq!(title_row, 1, "{}", screen_text(&buffer));
+    let (x, _) = find_below(&buffer, &format!("{first_word} "), title_row).unwrap();
+    assert_eq!(x, 2, "{}", screen_text(&buffer));
+}
+
+#[test]
+fn prose_wraps_between_words() {
+    let app = started(Some(Mode::Words(100)));
+
+    let rows = frame_rows(&render(&app, 80, 24, 0.0));
+
+    let shown: Vec<&str> = rows.iter().flat_map(|row| row.split_whitespace()).collect();
+    let text = app.test().text();
+    let expected: Vec<&str> = text.split(' ').take(shown.len()).collect();
+    assert!(rows.len() > 3);
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn zen_takes_free_typing_and_tab_ends_it() {
+    let mut app = started(Some(Mode::Zen));
+    for (n, c) in "hello".chars().enumerate() {
+        press_char(&mut app, c, n as f64);
+    }
+
+    key(&mut app, KeyCode::Tab, 5.0);
+
+    assert_eq!(app.screen(), Screen::Result);
+    assert_eq!(app.test().text(), "hello");
+}
+
+#[test]
+fn m_on_the_result_goes_back_to_the_menu() {
+    let mut app = started(Some(Mode::Words(1)));
+    let text = app.test().text();
+    for (n, c) in text.chars().enumerate() {
+        press_char(&mut app, c, n as f64);
+    }
+    assert_eq!(app.screen(), Screen::Result);
+
+    press_char(&mut app, 'm', 9.0);
+
+    assert_eq!(app.screen(), Screen::Menu);
+}
+
+#[test]
+fn code_from_the_menu_waits_for_the_folder_then_starts() {
+    let mut app = started(None);
+
+    key(&mut app, KeyCode::Enter, 0.0);
+    assert_eq!(app.screen(), Screen::Loading);
+    app.loaded(Ok(vec![challenge(MAIN, 10)]));
+
+    assert_eq!(app.screen(), Screen::Typing);
+}
+
+#[test]
+fn a_folder_error_waits_until_code_is_chosen() {
+    let mut app = started(None);
+    app.loaded(Err("nothing to type in mdlive".to_string()));
+    assert!(!app.should_quit());
+
+    key(&mut app, KeyCode::Enter, 0.0);
+
+    assert!(app.should_quit());
+    assert_eq!(app.error(), Some("nothing to type in mdlive"));
+}
+
+#[test]
+fn the_next_words_test_has_new_words() {
+    let mut app = started(Some(Mode::Words(5)));
+    let first = app.test().text();
+    for (n, c) in first.chars().enumerate() {
+        press_char(&mut app, c, n as f64);
+    }
+
+    key(&mut app, KeyCode::Tab, 99.0);
+
+    assert_eq!(app.screen(), Screen::Typing);
+    assert_ne!(app.test().text(), first);
 }

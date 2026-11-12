@@ -1,5 +1,5 @@
-//! Draws the screens of direction B: a framed editor view with line numbers, and a live panel
-//! where the terminal is wide enough.
+//! Draws the screens of direction B: a framed editor view with line numbers for code, and a
+//! live panel where the terminal is wide enough.
 
 use std::time::Duration;
 
@@ -9,14 +9,16 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, Screen};
-use super::theme;
+use super::app::{App, Mode, Screen};
+use super::{mark, theme};
 use crate::engine::{Mark, Score};
+use crate::highlight::Class;
 
 /// From this width the live panel and the score frame sit beside the code and the chart.
 const WIDE: u16 = 110;
 const PANEL_WIDTH: u16 = 26;
 const SCORE_WIDTH: u16 = 30;
+const MODE_WIDTH: u16 = 40;
 /// A half block, because a powerline chevron is private use and shows as a box without a
 /// Nerd Font.
 const SEPARATOR: &str = "▐";
@@ -36,17 +38,51 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
     ])
     .areas(area);
     match app.screen() {
+        Screen::Menu => {
+            prompt(
+                frame,
+                prompt_area,
+                "menu",
+                concat!("v", env!("CARGO_PKG_VERSION")),
+            );
+            menu(frame, app, body);
+            hints(
+                frame,
+                hints_area,
+                &[
+                    ("j/k", "move"),
+                    ("h/l", "change"),
+                    ("enter", "start"),
+                    ("q", "quit"),
+                ],
+            );
+        }
         Screen::Loading => {
             prompt(frame, prompt_area, "loading", "");
             loading(frame, app, body, now);
             hints(frame, hints_area, &[("q", "quit")]);
         }
         Screen::Typing | Screen::Paused => {
-            prompt(frame, prompt_area, "code", app.folder());
+            let folder = if app.mode() == Mode::Code {
+                app.folder_name()
+            } else {
+                ""
+            };
+            prompt(frame, prompt_area, app.mode().name(), folder);
             typing(frame, app, body, now);
             if app.screen() == Screen::Paused {
                 paused(frame, body);
-                hints(frame, hints_area, &[("esc", "resume"), ("q", "quit")]);
+                hints(
+                    frame,
+                    hints_area,
+                    &[("esc", "resume"), ("m", "menu"), ("q", "quit")],
+                );
+            } else if app.mode() == Mode::Zen {
+                hints(
+                    frame,
+                    hints_area,
+                    &[("tab", "done"), ("esc", "pause"), ("ctrl+c", "quit")],
+                );
             } else {
                 hints(
                     frame,
@@ -61,12 +97,17 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
             }
         }
         Screen::Result => {
-            prompt(frame, prompt_area, "result", &location(app));
+            prompt(frame, prompt_area, "result", app.title());
             result(frame, app, body);
             hints(
                 frame,
                 hints_area,
-                &[("tab", "next"), ("r", "retry"), ("q", "quit")],
+                &[
+                    ("tab", "next"),
+                    ("r", "retry"),
+                    ("m", "menu"),
+                    ("q", "quit"),
+                ],
             );
         }
     }
@@ -116,21 +157,103 @@ fn framed(title: &str) -> Block<'static> {
         ]))
 }
 
-fn location(app: &App) -> String {
-    app.challenge().map_or_else(String::new, |challenge| {
-        format!(
-            "{}:{}-{}",
-            challenge.file.display(),
-            challenge.first_line,
-            challenge.last_line
-        )
-    })
+fn menu(frame: &mut Frame, app: &App, body: Rect) {
+    let art = mark::lines(body.width.saturating_sub(4) as usize);
+    let mark_height = (art.len() as u16 + 4).min(body.height);
+    let [mark_area, rest] =
+        Layout::vertical([Constraint::Length(mark_height), Constraint::Fill(1)]).areas(body);
+    let block = Block::bordered()
+        .border_style(Style::new().fg(theme::BORDER))
+        .style(Style::new().bg(theme::SURFACE));
+    let inner = block.inner(mark_area);
+    frame.render_widget(block, mark_area);
+    let art_area = Rect {
+        y: inner.y + 1,
+        height: inner.height.saturating_sub(1),
+        ..inner
+    };
+    frame.render_widget(Paragraph::new(art).centered(), art_area);
+
+    let wide = body.width >= WIDE;
+    let mode_area = if wide {
+        Rect {
+            width: MODE_WIDTH,
+            ..rest
+        }
+    } else {
+        rest
+    };
+    let block = framed("mode");
+    let modes_inner = block.inner(mode_area);
+    frame.render_widget(block, mode_area);
+    let (modes, selected) = app.menu();
+    let mut lines = vec![Line::raw("")];
+    for (row, mode) in modes.iter().enumerate() {
+        lines.push(marked(&mode.label(), row == selected));
+    }
+    frame.render_widget(Paragraph::new(lines), modes_inner);
+
+    let source = source_lines(app);
+    if wide {
+        let area = Rect {
+            x: rest.x + MODE_WIDTH + 1,
+            width: rest.width.saturating_sub(MODE_WIDTH + 1),
+            ..rest
+        };
+        let block = framed("source");
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        frame.render_widget(Paragraph::new(source), inner);
+    } else {
+        let half = modes_inner.width / 2;
+        let area = Rect {
+            x: modes_inner.x + half,
+            width: modes_inner.width - half,
+            ..modes_inner
+        };
+        frame.render_widget(Paragraph::new(source), area);
+    }
+}
+
+/// The bracket marker: gold brackets around the item you are on, in iris. Every other row keeps
+/// the space, so the labels do not shift as the marker moves.
+fn marked(label: &str, active: bool) -> Line<'static> {
+    let (left, right, colour) = if active {
+        ("[", "]", theme::IRIS)
+    } else {
+        (" ", " ", theme::SUBTLE)
+    };
+    Line::from(vec![
+        Span::raw(" "),
+        Span::styled(left, Style::new().fg(theme::GOLD)),
+        Span::styled(label.to_string(), Style::new().fg(colour)),
+        Span::styled(right, Style::new().fg(theme::GOLD)),
+    ])
+}
+
+fn source_lines(app: &App) -> Vec<Line<'static>> {
+    let challenges = match app.folder_status() {
+        Ok(Some(count)) => (count.to_string(), theme::TEXT),
+        Ok(None) => ("reading".to_string(), theme::LABEL),
+        Err(message) => (message.to_string(), theme::LOVE),
+    };
+    let row = |label: &str, value: String, colour: Color| {
+        Line::from(vec![
+            Span::styled(format!(" {label:<12}"), Style::new().fg(theme::LABEL)),
+            Span::styled(value, Style::new().fg(colour)),
+        ])
+    };
+    vec![
+        Line::raw(""),
+        row("folder", app.folder_name().to_string(), theme::TEXT),
+        row("challenges", challenges.0, challenges.1),
+    ]
 }
 
 fn loading(frame: &mut Frame, app: &App, body: Rect, now: Duration) {
     let text = Line::from(vec![
         Span::styled(
-            format!("reading {}", app.folder()),
+            format!("reading {}", app.folder_name()),
             Style::new().fg(theme::TEXT),
         ),
         Span::styled(
@@ -147,38 +270,32 @@ fn loading(frame: &mut Frame, app: &App, body: Rect, now: Duration) {
 }
 
 fn typing(frame: &mut Frame, app: &App, body: Rect, now: Duration) {
-    let Some(challenge) = app.challenge() else {
-        return;
-    };
     let live = app.live(now);
     let wide = body.width >= WIDE;
-    let (code_area, panel_area) = if wide {
-        let [code, _, panel] = Layout::horizontal([
+    let (text_frame, panel_area) = if wide {
+        let [text, _, panel] = Layout::horizontal([
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(PANEL_WIDTH),
         ])
         .areas(body);
-        (code, Some(panel))
+        (text, Some(panel))
     } else {
         (body, None)
     };
-    let language = challenge
-        .language
-        .map_or("text", |language| language.name());
-    let mut block = framed(&format!("{} · {language}", location(app)));
+    let mut block = framed(app.title());
     if !wide {
         block = block.title_bottom(rule_stats(&live));
     }
-    let inner = block.inner(code_area);
-    frame.render_widget(block, code_area);
+    let inner = block.inner(text_frame);
+    frame.render_widget(block, text_frame);
     let text_area = Rect {
         x: inner.x + 1,
         y: inner.y + 1,
         width: inner.width.saturating_sub(2),
         height: inner.height.saturating_sub(1),
     };
-    let (rows, cursor_row) = code_rows(app, text_area.width as usize);
+    let (rows, cursor_row) = text_rows(app, text_area.width as usize);
     let visible = text_area.height as usize;
     let offset = (cursor_row + LOOKAHEAD).saturating_sub(visible);
     let shown: Vec<Line> = rows.into_iter().skip(offset).take(visible).collect();
@@ -188,74 +305,115 @@ fn typing(frame: &mut Frame, app: &App, body: Rect, now: Duration) {
     }
 }
 
-/// Lays the challenge out as rows, with a line number on the first row of each line and long
-/// lines wrapped. Gives the rows and the row that holds the cursor.
-fn code_rows(app: &App, width: usize) -> (Vec<Line<'static>>, usize) {
-    let Some(challenge) = app.challenge() else {
-        return (Vec::new(), 0);
-    };
+/// One screen row of the text: the characters from `start` to `end`, and the line it starts
+/// when it is the first row of a line.
+struct Row {
+    start: usize,
+    end: usize,
+    line: Option<usize>,
+}
+
+/// Cuts the text into rows of `width`. Code wraps at the width, and prose wraps after the last
+/// space that fits, so a word is never split.
+fn layout(chars: &[char], width: usize, prose: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut line = 0;
+    let mut first = true;
+    loop {
+        let line_end = chars[start..]
+            .iter()
+            .position(|c| *c == '\n')
+            .map_or(chars.len(), |offset| start + offset);
+        let number = first.then_some(line);
+        if line_end - start > width {
+            let mut cut = start + width;
+            if prose && let Some(space) = chars[start..cut].iter().rposition(|c| *c == ' ') {
+                cut = start + space + 1;
+            }
+            rows.push(Row {
+                start,
+                end: cut,
+                line: number,
+            });
+            start = cut;
+            first = false;
+            continue;
+        }
+        rows.push(Row {
+            start,
+            end: line_end,
+            line: number,
+        });
+        if line_end == chars.len() {
+            return rows;
+        }
+        start = line_end + 1;
+        line += 1;
+        first = true;
+    }
+}
+
+/// Lays the text out as rows, with a line number on the first row of each line of code. Gives
+/// the rows and the row that holds the cursor.
+fn text_rows(app: &App, width: usize) -> (Vec<Line<'static>>, usize) {
     let test = app.test();
-    let marks = test.marks();
+    let chars: Vec<char> = test.text().chars().collect();
     let cursor = (!test.is_over()).then(|| test.cursor());
-    let chars: Vec<char> = challenge.text.chars().collect();
-    let number_width = challenge.last_line.to_string().len();
-    let code_width = width.saturating_sub(number_width + 2).max(1);
     let cursor_line = chars[..test.cursor().min(chars.len())]
         .iter()
         .filter(|c| **c == '\n')
         .count();
-
-    let number = |line: usize| {
-        let colour = if line == cursor_line {
-            theme::GOLD
-        } else {
-            theme::LABEL
-        };
-        Span::styled(
-            format!("{:>number_width$}  ", challenge.first_line + line),
-            Style::new().fg(colour),
-        )
-    };
-    let mut rows = Vec::new();
-    let mut spans = vec![number(0)];
-    let mut line = 0;
-    let mut column = 0;
+    let gutter = app.first_line().map(|first| {
+        let lines = chars.iter().filter(|c| **c == '\n').count();
+        (first, (first + lines).to_string().len())
+    });
+    let gutter_width = gutter.map_or(0, |(_, digits)| digits + 2);
+    let rows = layout(
+        &chars,
+        width.saturating_sub(gutter_width).max(1),
+        gutter.is_none(),
+    );
     let mut cursor_row = 0;
-    for (index, &c) in chars.iter().enumerate() {
-        if Some(index) == cursor {
-            cursor_row = rows.len();
+    let mut lines = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        let mut spans = Vec::new();
+        if let Some((first, digits)) = gutter {
+            let text = row.line.map_or_else(
+                || " ".repeat(digits + 2),
+                |line| format!("{:>digits$}  ", first + line),
+            );
+            let colour = if row.line == Some(cursor_line) {
+                theme::GOLD
+            } else {
+                theme::LABEL
+            };
+            spans.push(Span::styled(text, Style::new().fg(colour)));
         }
-        if c == '\n' {
-            if Some(index) == cursor || marks[index] == Mark::Wrong {
-                spans.push(Span::styled(" ", cell_style(app, index, cursor)));
+        for (at, &c) in chars.iter().enumerate().take(row.end).skip(row.start) {
+            let shown = if test.marks()[at] == Mark::Wrong && c == ' ' {
+                '·'
+            } else {
+                c
+            };
+            spans.push(Span::styled(shown.to_string(), cell_style(app, at, cursor)));
+        }
+        let ends_line = row.end == chars.len() || chars[row.end] == '\n';
+        if ends_line {
+            let marked_end = row.end < chars.len() && test.marks()[row.end] == Mark::Wrong;
+            if cursor == Some(row.end) || marked_end {
+                spans.push(Span::styled(" ", cell_style(app, row.end, cursor)));
             }
-            rows.push(Line::from(std::mem::take(&mut spans)));
-            line += 1;
-            column = 0;
-            spans.push(number(line));
-            continue;
         }
-        if column == code_width {
-            rows.push(Line::from(std::mem::take(&mut spans)));
-            spans.push(Span::raw(" ".repeat(number_width + 2)));
-            column = 0;
-            if Some(index) == cursor {
-                cursor_row = rows.len();
-            }
+        if let Some(at) = cursor
+            && row.start <= at
+            && (at < row.end || (at == row.end && ends_line))
+        {
+            cursor_row = index;
         }
-        let shown = if marks[index] == Mark::Wrong && c == ' ' {
-            '·'
-        } else {
-            c
-        };
-        spans.push(Span::styled(
-            shown.to_string(),
-            cell_style(app, index, cursor),
-        ));
-        column += 1;
+        lines.push(Line::from(spans));
     }
-    rows.push(Line::from(spans));
-    (rows, cursor_row)
+    (lines, cursor_row)
 }
 
 fn cell_style(app: &App, index: usize, cursor: Option<usize>) -> Style {
@@ -264,11 +422,7 @@ fn cell_style(app: &App, index: usize, cursor: Option<usize>) -> Style {
     }
     match app.test().marks()[index] {
         Mark::Correct => {
-            let class = app
-                .classes()
-                .get(index)
-                .copied()
-                .unwrap_or(crate::highlight::Class::Plain);
+            let class = app.classes().get(index).copied().unwrap_or(Class::Plain);
             Style::new().fg(theme::class_colour(class))
         }
         Mark::Wrong => Style::new().fg(theme::WRONG).bg(theme::WRONG_BG),
@@ -325,11 +479,13 @@ fn live_panel(frame: &mut Frame, app: &App, area: Rect, live: &Score) {
         Style::new().fg(theme::FOAM),
     ));
     lines.push(Line::raw(""));
-    let (number, count) = app.position();
-    lines.push(Line::styled(
-        format!(" challenge {number} of {count}"),
-        Style::new().fg(theme::LABEL),
-    ));
+    let footer = if app.mode() == Mode::Code {
+        let (number, count) = app.position();
+        format!(" challenge {number} of {count}")
+    } else {
+        format!(" {}", app.mode().label())
+    };
+    lines.push(Line::styled(footer, Style::new().fg(theme::LABEL)));
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
