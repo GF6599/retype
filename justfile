@@ -58,3 +58,8 @@ build:
 ship: build
     cp dist/retype ~/self-made-bin/retype.new
     mv -f ~/self-made-bin/retype.new ~/self-made-bin/retype
+
+# Cut the quote file from the Project Gutenberg books in FOLDER
+[group('dev')]
+quotes folder:
+    uv run --no-project scripts/quotes.py {{ folder }} > content/quotes.tsv
