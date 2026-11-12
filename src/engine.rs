@@ -34,9 +34,12 @@ pub enum Mark {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Second {
+    /// Every character key pressed in this second.
     pub raw_wpm: f64,
-    /// The net speed of the test from its start to the end of this second.
+    /// The correct character keys pressed in this second.
     pub net_wpm: f64,
+    /// The net speed of the test from its start to the end of this second.
+    pub average_wpm: f64,
     pub errors: usize,
 }
 
@@ -347,7 +350,14 @@ impl Test {
                 .map_or(0, |event| event.correct_after);
             seconds.push(Second {
                 raw_wpm: wpm(presses, Duration::from_secs_f64(end - start)),
-                net_wpm: wpm(correct_at_end, Duration::from_secs_f64(end)),
+                net_wpm: wpm(
+                    events
+                        .iter()
+                        .filter(|event| event.stroke == Stroke::Correct)
+                        .count(),
+                    Duration::from_secs_f64(end - start),
+                ),
+                average_wpm: wpm(correct_at_end, Duration::from_secs_f64(end)),
                 errors: events
                     .iter()
                     .filter(|event| event.stroke == Stroke::Wrong)

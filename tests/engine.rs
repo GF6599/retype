@@ -192,8 +192,10 @@ fn each_started_second_gives_a_sample() {
     close(seconds[0].raw_wpm, 24.0);
     close(seconds[1].raw_wpm, 24.0);
     assert_eq!((seconds[0].errors, seconds[1].errors), (1, 0));
+    close(seconds[0].average_wpm, 12.0);
+    close(seconds[1].average_wpm, 16.0);
     close(seconds[0].net_wpm, 12.0);
-    close(seconds[1].net_wpm, 16.0);
+    close(seconds[1].net_wpm, 24.0);
 }
 
 #[test]
