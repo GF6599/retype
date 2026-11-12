@@ -225,12 +225,31 @@ impl Test {
             .all(|&c| c == ' ')
     }
 
+    /// Scores the test as if it ended at `at`, and leaves it running. A test that is over gives
+    /// its final score.
+    pub fn snapshot(&self, at: Duration) -> Score {
+        if let Some(score) = &self.score {
+            return score.clone();
+        }
+        let elapsed = self
+            .started
+            .map_or(Duration::ZERO, |started| at.saturating_sub(started));
+        match self.limit {
+            Limit::Time(limit) => self.score_at(elapsed.min(limit)),
+            Limit::Text | Limit::None => self.score_at(elapsed),
+        }
+    }
+
     fn end(&mut self, duration: Duration) {
+        self.score = Some(self.score_at(duration));
+    }
+
+    fn score_at(&self, duration: Duration) -> Score {
         let presses = self.count(|stroke| stroke != Stroke::Backspace);
         let correct_presses = self.count(|stroke| stroke == Stroke::Correct);
         let seconds = self.seconds(duration);
         let raw_samples: Vec<f64> = seconds.iter().map(|second| second.raw_wpm).collect();
-        self.score = Some(Score {
+        Score {
             duration,
             net_wpm: wpm(self.correct, duration),
             raw_wpm: wpm(presses, duration),
@@ -242,7 +261,7 @@ impl Test {
             consistency: consistency(&raw_samples),
             errors: self.count(|stroke| stroke == Stroke::Wrong),
             seconds,
-        });
+        }
     }
 
     fn count(&self, keep: impl Fn(Stroke) -> bool) -> usize {

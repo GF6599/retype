@@ -287,3 +287,25 @@ fn a_key_on_a_text_with_nothing_to_type_ends_the_test() {
         assert_eq!(score(&test).errors, 0);
     }
 }
+
+#[test]
+fn a_snapshot_scores_a_running_test_without_ending_it() {
+    let test = typed("abcdef", Limit::Text, &[('a', 0.0), ('x', 1.0), ('c', 2.0)]);
+
+    let live = test.snapshot(at(4.0));
+
+    assert!(!test.is_over());
+    assert_eq!(live.duration, at(4.0));
+    close(live.net_wpm, 6.0);
+    assert_eq!(live.errors, 1);
+}
+
+#[test]
+fn a_snapshot_before_the_first_key_is_empty() {
+    let test = Test::new("abc", Limit::Text);
+
+    let live = test.snapshot(at(9.0));
+
+    assert_eq!(live.duration, Duration::ZERO);
+    close(live.net_wpm, 0.0);
+}
