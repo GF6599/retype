@@ -1,9 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
 use retype::language::Language;
 use retype::source::{self, Filter};
+use retype::tui;
 
 /// Type the code in a folder, or take a classic typing test.
 #[derive(Debug, Parser)]
@@ -22,22 +23,38 @@ struct Args {
     list: bool,
 }
 
+fn list(path: &Path, filter: &Filter) -> ExitCode {
+    match source::collect(path, filter) {
+        Ok(files) => {
+            for file in files {
+                println!("{}", file.relative.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args = Args::parse();
     let filter = Filter {
         languages: args.langs,
     };
-    let files = match source::collect(&args.path, &filter) {
-        Ok(files) => files,
+    if args.list {
+        return list(&args.path, &filter);
+    }
+    match tui::run(args.path, filter) {
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(message)) => {
+            eprintln!("retype: {message}");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             eprintln!("retype: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if args.list {
-        for file in files {
-            println!("{}", file.relative.display());
+            ExitCode::FAILURE
         }
     }
-    ExitCode::SUCCESS
 }

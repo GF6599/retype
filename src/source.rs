@@ -48,6 +48,7 @@ impl Filter {
 
 #[derive(Debug)]
 pub struct SourceFile {
+    pub path: PathBuf,
     /// The path under the folder the user gave, or the file name when the user gave a file.
     pub relative: PathBuf,
     pub language: Option<Language>,
@@ -130,6 +131,7 @@ fn walk(root: &Path) -> Vec<SourceFile> {
 
 fn source_file(path: &Path, relative: PathBuf) -> SourceFile {
     SourceFile {
+        path: path.to_path_buf(),
         language: Language::of(path),
         relative,
     }
