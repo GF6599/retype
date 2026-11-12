@@ -101,7 +101,7 @@ enum Fit {
     TooLarge,
 }
 
-fn grammar(language: Language, file: &Path) -> tree_sitter::Language {
+pub(crate) fn grammar(language: Language, file: &Path) -> tree_sitter::Language {
     match language {
         Language::Rust => tree_sitter_rust::LANGUAGE.into(),
         Language::TypeScript if file.extension().is_some_and(|extension| extension == "tsx") => {

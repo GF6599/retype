@@ -3,5 +3,6 @@
 
 pub mod challenge;
 pub mod engine;
+pub mod highlight;
 pub mod language;
 pub mod source;
