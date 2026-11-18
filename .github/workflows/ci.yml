@@ -26,7 +26,7 @@ jobs:
       # A failure on one system says nothing about the other, so both run to the end.
       fail-fast: false
       matrix:
-        # The Homebrew formula ships the macOS build and the archives ship Linux,
+        # The Homebrew cask ships the macOS build and the archives ship Linux,
         # so the gate runs on both.
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
