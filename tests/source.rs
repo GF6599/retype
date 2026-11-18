@@ -153,3 +153,13 @@ fn hidden_files_and_folders_are_skipped_so_secrets_stay_off_the_screen() {
 
     assert_eq!(listed(root.path(), &all()), [PathBuf::from("app.rs")]);
 }
+
+#[test]
+fn a_path_with_a_control_character_is_skipped_so_its_name_cannot_drive_the_terminal() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "main.rs", b"fn main() {}\n");
+    write(root.path(), "a\x1b]0;title\x07.rs", b"fn a() {}\n");
+    write(root.path(), "b\x1b[2J/lib.rs", b"fn b() {}\n");
+
+    assert_eq!(listed(root.path(), &all()), [PathBuf::from("main.rs")]);
+}

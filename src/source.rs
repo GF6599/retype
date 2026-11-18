@@ -104,6 +104,7 @@ fn one_file(path: &Path, metadata: &Metadata) -> Vec<SourceFile> {
         .map_or_else(|| path.to_path_buf(), PathBuf::from);
     typeable(path, metadata)
         .then(|| source_file(path, relative))
+        .flatten()
         .into_iter()
         .collect()
 }
@@ -124,17 +125,22 @@ fn walk(root: &Path) -> Vec<SourceFile> {
                 return None;
             }
             let relative = path.strip_prefix(root).ok()?.to_path_buf();
-            Some(source_file(path, relative))
+            source_file(path, relative)
         })
         .collect()
 }
 
-fn source_file(path: &Path, relative: PathBuf) -> SourceFile {
-    SourceFile {
+/// Skips a path with a control character, because `--list` prints the path as it is, and a
+/// name from a cloned repository could then send an escape sequence to the terminal.
+fn source_file(path: &Path, relative: PathBuf) -> Option<SourceFile> {
+    if relative.to_string_lossy().chars().any(char::is_control) {
+        return None;
+    }
+    Some(SourceFile {
         path: path.to_path_buf(),
         language: Language::of(path),
         relative,
-    }
+    })
 }
 
 fn typeable(path: &Path, metadata: &Metadata) -> bool {
