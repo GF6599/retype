@@ -5,8 +5,7 @@ edition = "2024"
 license = "MIT"
 description = "A terminal typing trainer that takes its text from any folder of code"
 repository = "https://github.com/GF6599/retype"
-homepage = "https://github.com/GF6599/retype"
-# Released as archives and a Homebrew formula, not on crates.io.
+# Released as archives and a Homebrew cask, not on crates.io.
 publish = false
 
 [dependencies]
