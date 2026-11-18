@@ -163,3 +163,37 @@ fn a_path_with_a_control_character_is_skipped_so_its_name_cannot_drive_the_termi
 
     assert_eq!(listed(root.path(), &all()), [PathBuf::from("main.rs")]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_is_skipped_so_the_walk_stays_inside_the_folder() {
+    let outside = TempDir::new().unwrap();
+    write(outside.path(), "key.rs", b"fn secret() {}\n");
+    let root = TempDir::new().unwrap();
+    write(root.path(), "main.rs", b"fn main() {}\n");
+    std::os::unix::fs::symlink(outside.path().join("key.rs"), root.path().join("link.rs")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("linked")).unwrap();
+
+    assert_eq!(listed(root.path(), &all()), [PathBuf::from("main.rs")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_is_skipped_without_waiting_for_a_writer() {
+    let root = TempDir::new().unwrap();
+    write(root.path(), "main.rs", b"fn main() {}\n");
+    let made = Command::new("mkfifo")
+        .arg(root.path().join("pipe.rs"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let folder = root.path().to_path_buf();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(listed(&folder, &all())));
+    let files = receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the walk does not open the fifo");
+
+    assert_eq!(files, [PathBuf::from("main.rs")]);
+}
