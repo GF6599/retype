@@ -297,3 +297,28 @@ fn a_line_that_starts_with_other_whitespace_keeps_its_text() {
         ["  alpha line one is here\n\u{3000}beta line two is here too"]
     );
 }
+
+#[test]
+fn a_chunk_with_a_character_that_cannot_be_typed_is_skipped() {
+    let typeable = "fn typeable() -> u32 {\n    let total = 40 + 2;\n    total\n}";
+    let source = format!(
+        "{typeable}\n\nfn bell() -> &'static str {{\n    \"ring the terminal bell \x07 here\"\n}}\n\n\
+         fn hidden() -> &'static str {{\n    \"a zero width space \u{200B} hides here\"\n}}\n"
+    );
+
+    assert_eq!(texts("lib.rs", &source), [typeable]);
+}
+
+#[test]
+fn a_window_with_an_escape_character_is_skipped() {
+    let source = "This paragraph clears the screen \x1b[2J when it is shown on a terminal.\n";
+
+    assert!(texts("notes.txt", source).is_empty());
+}
+
+#[test]
+fn a_byte_order_mark_at_the_start_of_a_file_is_dropped() {
+    let text = "The reader walks the folder and keeps the text files.";
+
+    assert_eq!(texts("notes.txt", &format!("\u{FEFF}{text}\n")), [text]);
+}

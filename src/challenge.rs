@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use tree_sitter::{Node, Parser};
+use unicode_width::UnicodeWidthChar;
 
 use crate::language::Language;
 
@@ -33,6 +34,7 @@ pub fn cut(file: &Path, source: &str) -> Vec<Challenge> {
         .unwrap_or_else(|| window_pieces(&source));
     pieces
         .into_iter()
+        .filter(|piece| can_be_typed(&piece.text))
         .map(|piece| Challenge {
             file: file.to_path_buf(),
             first_line: piece.first_line,
@@ -49,9 +51,18 @@ struct Piece {
     text: String,
 }
 
+/// Checks that each character other than a line break has a width on the screen, because a
+/// control character or a zero-width character shows as nothing and hides the key to press.
+fn can_be_typed(text: &str) -> bool {
+    text.chars()
+        .all(|character| character == '\n' || character.width().is_some_and(|width| width > 0))
+}
+
 /// Keeps the line count, so a line number in the result is a line number in the file.
 fn normalise_file(source: &str) -> String {
     source
+        .strip_prefix('\u{FEFF}')
+        .unwrap_or(source)
         .replace("\r\n", "\n")
         .replace('\t', TAB)
         .lines()
