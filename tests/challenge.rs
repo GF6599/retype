@@ -317,6 +317,55 @@ fn a_window_with_an_escape_character_is_skipped() {
 }
 
 #[test]
+fn a_clean_paragraph_next_to_one_that_cannot_be_typed_stays_a_challenge() {
+    let clean = "The reader walks the folder and keeps the text files.";
+    let source = format!("A zero width space \u{200B} hides in this paragraph.\n\n{clean}\n");
+
+    let challenges = cut(Path::new("notes.txt"), &source);
+
+    assert_eq!(challenges.len(), 1);
+    assert_eq!(challenges[0].text, clean);
+    assert_eq!((challenges[0].first_line, challenges[0].last_line), (3, 3));
+}
+
+#[test]
+fn a_paragraph_that_cannot_be_typed_splits_the_window_so_each_keeps_its_own_lines() {
+    let before = "The reader walks the folder and keeps the text files.";
+    let after = "The cutter turns each file into challenges for the test.";
+    let source =
+        format!("{before}\n\nA zero width space \u{200B} hides in this paragraph.\n\n{after}\n");
+
+    let windows: Vec<(String, usize, usize)> = cut(Path::new("notes.txt"), &source)
+        .into_iter()
+        .map(|challenge| (challenge.text, challenge.first_line, challenge.last_line))
+        .collect();
+
+    assert_eq!(
+        windows,
+        [(before.to_string(), 1, 1), (after.to_string(), 5, 5)]
+    );
+}
+
+#[test]
+fn a_clean_method_of_an_item_that_cannot_be_typed_stays_a_challenge() {
+    let source = "\
+impl Bell {
+    fn ring(&self) -> &'static str {
+        \"ring the terminal bell \x07 here\"
+    }
+
+    fn count(&self) -> u32 {
+        self.rings + 1
+    }
+}
+";
+    assert_eq!(
+        texts("bell.rs", source),
+        ["fn count(&self) -> u32 {\n    self.rings + 1\n}"]
+    );
+}
+
+#[test]
 fn a_byte_order_mark_at_the_start_of_a_file_is_dropped() {
     let text = "The reader walks the folder and keeps the text files.";
 

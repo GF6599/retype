@@ -34,7 +34,6 @@ pub fn cut(file: &Path, source: &str) -> Vec<Challenge> {
         .unwrap_or_else(|| window_pieces(&source));
     pieces
         .into_iter()
-        .filter(|piece| can_be_typed(&piece.text))
         .map(|piece| Challenge {
             file: file.to_path_buf(),
             first_line: piece.first_line,
@@ -175,20 +174,20 @@ fn syntax_pieces(language: Language, file: &Path, source: &str) -> Option<Vec<Pi
     Some(pieces)
 }
 
-/// A chunk that fits is taken whole. A chunk that is too large, or that holds a parse error,
-/// gives the items inside it instead.
+/// Takes a chunk that fits whole, and takes the items inside a chunk that is too large, that
+/// holds a parse error, or that holds a character that cannot be typed.
 fn collect_items(node: Node, language: Language, source: &str, pieces: &mut Vec<Piece>) {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if is_item(child, language) && !child.has_error() {
             let piece = item_piece(child, language, source);
             match fits(&piece.text) {
-                Fit::Fits => {
+                Fit::Fits if can_be_typed(&piece.text) => {
                     pieces.push(piece);
                     continue;
                 }
                 Fit::TooSmall => continue,
-                Fit::TooLarge => {}
+                Fit::Fits | Fit::TooLarge => {}
             }
         }
         collect_items(child, language, source, pieces);
@@ -246,7 +245,9 @@ fn line_start_if_indented(source: &str, start: usize) -> usize {
 }
 
 /// A paragraph is a run of lines with no blank line. A window holds whole paragraphs up to the
-/// size limits, and a paragraph over the limits is cut into pieces that fit.
+/// size limits, and a paragraph over the limits is cut into pieces that fit. Drops a paragraph
+/// with a character that cannot be typed and ends the window there, so a window stays one run
+/// of the file.
 fn window_pieces(source: &str) -> Vec<Piece> {
     let mut paragraphs: Vec<Vec<(usize, &str)>> = Vec::new();
     let mut current: Vec<(usize, &str)> = Vec::new();
@@ -261,14 +262,21 @@ fn window_pieces(source: &str) -> Vec<Piece> {
 
     let mut pieces = Vec::new();
     let mut window: Vec<Vec<(usize, &str)>> = Vec::new();
-    for paragraph in paragraphs.into_iter().flat_map(split_paragraph) {
-        let mut candidate = window.clone();
-        candidate.push(paragraph.clone());
-        if matches!(fits(&window_text(&candidate)), Fit::TooLarge) {
+    for paragraph in paragraphs {
+        if !paragraph.iter().all(|(_, line)| can_be_typed(line)) {
             pieces.extend(window_piece(&window));
-            window = vec![paragraph];
-        } else {
-            window = candidate;
+            window.clear();
+            continue;
+        }
+        for part in split_paragraph(paragraph) {
+            let mut candidate = window.clone();
+            candidate.push(part.clone());
+            if matches!(fits(&window_text(&candidate)), Fit::TooLarge) {
+                pieces.extend(window_piece(&window));
+                window = vec![part];
+            } else {
+                window = candidate;
+            }
         }
     }
     pieces.extend(window_piece(&window));
