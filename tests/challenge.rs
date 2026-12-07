@@ -371,3 +371,32 @@ fn a_byte_order_mark_at_the_start_of_a_file_is_dropped() {
 
     assert_eq!(texts("notes.txt", &format!("\u{FEFF}{text}\n")), [text]);
 }
+
+#[test]
+fn a_grammar_file_with_no_item_that_can_be_typed_gives_its_clean_paragraphs() {
+    let source = "\
+fn ring() -> &'static str {
+    \"ring the terminal bell \x07 once\"
+}
+
+The bell rings once for a ring and twice for a chime, so a long run ends with a sound.
+
+fn chime() -> &'static str {
+    \"ring the terminal bell \x07\x07 twice\"
+}
+";
+    let windows: Vec<_> = cut(Path::new("bell.rs"), source)
+        .into_iter()
+        .map(|challenge| (challenge.text, challenge.first_line, challenge.last_line))
+        .collect();
+
+    assert_eq!(
+        windows,
+        [(
+            "The bell rings once for a ring and twice for a chime, so a long run ends with a sound."
+                .to_string(),
+            5,
+            5
+        )]
+    );
+}
