@@ -13,6 +13,7 @@ use super::app::{App, Mode, Screen};
 use super::chart::{self, BLOCKS};
 use super::{mark, theme};
 use time::{OffsetDateTime, UtcOffset};
+use unicode_width::UnicodeWidthChar;
 
 use crate::engine::{Mark, Score, Second};
 use crate::highlight::Class;
@@ -343,8 +344,9 @@ fn layout(chars: &[char], width: usize, prose: bool) -> Vec<Row> {
             .position(|c| *c == '\n')
             .map_or(chars.len(), |offset| start + offset);
         let number = first.then_some(line);
-        if line_end - start > width {
-            let mut cut = start + width;
+        let fits = fit(chars, start, line_end, width);
+        if fits < line_end {
+            let mut cut = fits;
             if prose && let Some(space) = chars[start..cut].iter().rposition(|c| *c == ' ') {
                 cut = start + space + 1;
             }
@@ -369,6 +371,20 @@ fn layout(chars: &[char], width: usize, prose: bool) -> Vec<Row> {
         line += 1;
         first = true;
     }
+}
+
+/// Gives the end of the characters from `start` that fit in `width` cells, where a wide
+/// character takes two. A row keeps at least one character, so a character wider than the row
+/// cannot stop the layout.
+fn fit(chars: &[char], start: usize, end: usize, width: usize) -> usize {
+    let mut cells = 0;
+    for (offset, c) in chars[start..end].iter().enumerate() {
+        cells += c.width().unwrap_or(0);
+        if cells > width {
+            return start + offset.max(1);
+        }
+    }
+    end
 }
 
 /// Lays the text out as rows, with a line number on the first row of each line of code. Gives

@@ -702,3 +702,80 @@ fn a_test_under_a_second_is_not_recorded() {
     assert!(app.take_unsaved().is_empty());
     assert!(app.history().is_empty());
 }
+
+/// `名` takes two cells, so `b` sits three cells to the right of `a`.
+const WIDE: &str = "a名bc";
+
+fn wide_start(buffer: &Buffer) -> (u16, u16) {
+    find(buffer, "a名").unwrap_or_else(|| panic!("{}", screen_text(buffer)))
+}
+
+#[test]
+fn the_text_after_a_wide_character_starts_two_cells_to_its_right() {
+    let app = loaded(vec![challenge(WIDE, 1)]);
+
+    let buffer = render(&app, 140, 36, 0.0);
+    let (x, y) = wide_start(&buffer);
+
+    assert_eq!(buffer[(x + 1, y)].symbol(), "名");
+    assert_eq!(buffer[(x + 3, y)].symbol(), "b", "{}", screen_text(&buffer));
+    assert_eq!(buffer[(x + 4, y)].symbol(), "c", "{}", screen_text(&buffer));
+}
+
+#[test]
+fn the_cursor_on_a_wide_character_marks_its_cell_only() {
+    let mut app = loaded(vec![challenge(WIDE, 1)]);
+    key(&mut app, KeyCode::Char('a'), 0.0);
+
+    let buffer = render(&app, 140, 36, 0.2);
+    let (x, y) = wide_start(&buffer);
+
+    assert_eq!(buffer[(x + 1, y)].symbol(), "名");
+    assert_eq!(buffer[(x + 1, y)].bg, theme::CURSOR);
+    assert_eq!(buffer[(x + 3, y)].symbol(), "b", "{}", screen_text(&buffer));
+    assert_eq!(buffer[(x + 3, y)].fg, theme::PENDING);
+    assert_ne!(buffer[(x + 3, y)].bg, theme::CURSOR);
+}
+
+#[test]
+fn typing_past_a_wide_character_marks_it_and_moves_the_cursor_two_cells() {
+    let mut app = loaded(vec![challenge(WIDE, 1)]);
+    type_text(&mut app, "a名b", 0.0);
+
+    let buffer = render(&app, 140, 36, 1.0);
+    let (x, y) = wide_start(&buffer);
+
+    assert_eq!(buffer[(x + 1, y)].symbol(), "名");
+    assert_eq!(buffer[(x + 1, y)].fg, theme::TEXT);
+    assert_eq!(buffer[(x + 3, y)].symbol(), "b", "{}", screen_text(&buffer));
+    assert_eq!(buffer[(x + 3, y)].fg, theme::TEXT);
+    assert_eq!(buffer[(x + 4, y)].symbol(), "c", "{}", screen_text(&buffer));
+    assert_eq!(buffer[(x + 4, y)].bg, theme::CURSOR);
+}
+
+#[test]
+fn a_mistyped_wide_character_is_marked_wrong_and_the_cursor_moves_past_it() {
+    let mut app = loaded(vec![challenge(WIDE, 1)]);
+    type_text(&mut app, "ax", 0.0);
+
+    let buffer = render(&app, 140, 36, 1.0);
+    let (x, y) = wide_start(&buffer);
+
+    assert_eq!(buffer[(x + 1, y)].symbol(), "名");
+    assert_eq!(buffer[(x + 1, y)].fg, theme::WRONG);
+    assert_eq!(buffer[(x + 1, y)].bg, theme::WRONG_BG);
+    assert_eq!(buffer[(x + 3, y)].symbol(), "b", "{}", screen_text(&buffer));
+    assert_eq!(buffer[(x + 3, y)].bg, theme::CURSOR);
+}
+
+#[test]
+fn a_line_with_a_wide_character_wraps_by_its_cells() {
+    // At 80 columns the code row holds 73 cells after the frame, the padding and a gutter of
+    // three. The line has 75 characters in 76 cells, so it must wrap before `END`.
+    let text = format!("名{}END", "y".repeat(71));
+    let app = loaded(vec![challenge(&text, 1)]);
+
+    let buffer = render(&app, 80, 24, 0.0);
+
+    assert!(find(&buffer, "END").is_some(), "{}", screen_text(&buffer));
+}
