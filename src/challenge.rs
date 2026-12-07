@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use tree_sitter::{Node, Parser};
+use unicode_normalization::UnicodeNormalization;
 use unicode_width::UnicodeWidthChar;
 
 use crate::language::Language;
@@ -57,11 +58,15 @@ fn can_be_typed(text: &str) -> bool {
         .all(|character| character == '\n' || character.width().is_some_and(|width| width > 0))
 }
 
-/// Keeps the line count, so a line number in the result is a line number in the file.
+/// Keeps the line count, so a line number in the result is a line number in the file. Composes
+/// the text to NFC, because a key press gives a composed letter, and a decomposed letter carries
+/// a zero-width mark that cannot be typed.
 fn normalise_file(source: &str) -> String {
     source
         .strip_prefix('\u{FEFF}')
         .unwrap_or(source)
+        .nfc()
+        .collect::<String>()
         .replace("\r\n", "\n")
         .replace('\t', TAB)
         .lines()

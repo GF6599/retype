@@ -400,3 +400,24 @@ fn chime() -> &'static str {
         )]
     );
 }
+
+#[test]
+fn a_decomposed_accent_is_composed_so_its_paragraph_stays_a_challenge() {
+    let source = "\n\nThe cafe\u{301} keeps the text files open all night.\n";
+
+    let challenges = cut(Path::new("notes.txt"), source);
+
+    assert_eq!(challenges.len(), 1);
+    assert_eq!(
+        challenges[0].text,
+        "The caf\u{E9} keeps the text files open all night."
+    );
+    assert_eq!((challenges[0].first_line, challenges[0].last_line), (3, 3));
+}
+
+#[test]
+fn a_mark_with_no_composed_form_still_drops_its_paragraph() {
+    let source = "The letter q\u{301} has no composed form with this accent mark.\n";
+
+    assert!(texts("notes.txt", source).is_empty());
+}
